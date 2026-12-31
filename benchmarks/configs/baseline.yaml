@@ -1,0 +1,21 @@
+# Module 1 baseline: exact search only.
+# SIFT10K uses the official ground truth (full base set). SIFT1M subsets get recomputed
+# ground truth (see docs/PLAN.md §3). threads: 1 is the fair default; [1, 12] adds a multithreaded
+# BLAS comparison.
+name: baseline
+output: results/baseline
+data_dir: data
+threads: [1, 12]
+repeats: 3
+warmup_queries: 50
+latency_queries: 200
+k: [1, 10, 100]
+datasets:
+  - name: siftsmall
+  - name: synthetic-clustered
+    n_base: 100000
+    n_queries: 1000
+    dim: 128
+    seed: 0
+indexes:
+  - type: flat

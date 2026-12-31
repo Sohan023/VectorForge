@@ -1,0 +1,17 @@
+# Tiny end-to-end run used by CI and as a quick sanity check (~seconds).
+name: smoke
+output: results/smoke
+data_dir: data
+threads: 1
+repeats: 1
+warmup_queries: 5
+latency_queries: 20
+k: [1, 10]
+datasets:
+  - name: synthetic-clustered
+    n_base: 2000
+    n_queries: 50
+    dim: 32
+    seed: 0
+indexes:
+  - type: flat

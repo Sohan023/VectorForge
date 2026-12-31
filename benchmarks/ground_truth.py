@@ -21,6 +21,7 @@ import numpy as np
 from vectorforge import FlatIndex
 from vectorforge.datasets import Dataset
 from vectorforge.reference import exhaustive_search, row_distances
+from vectorforge.types import Metric
 
 METHOD = "flat-certified-v1"
 VERIFY_QUERIES = 20
@@ -40,22 +41,35 @@ def fingerprint(ds: Dataset) -> str:
         h.update(str((a.shape, a.dtype.str)).encode())
         h.update(a.data)
     h.update(ds.metric.value.encode())
+    if ds.metric is Metric.COSINE:
+        h.update(b"normalized-float32-stable-cosine-v2")
     return h.hexdigest()
 
 
 def compute_ground_truth(
     ds: Dataset, k: int, verify_queries: int = VERIFY_QUERIES
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Exact top-k rows and float64 distances, with a sample checked by the direct reference."""
+    """Exact top-k rows and float64 distances, with a sample checked by the direct reference.
+
+    The check runs the reference on the vectors the index actually stores, which is what
+    FlatIndex guarantees to match exactly (ids and distances). For L2 and IP those are the raw
+    vectors. For cosine they are the float32-normalised vectors: on synthetic 100K cosine the
+    float64 cosine of the raw vectors gave the same ids for 20 x 100 neighbours and distances
+    within 1.4e-9, the size of the normalisation rounding.
+    The returned distances use that same float32-normalised representation for cosine,
+    so scores and ordering are consistent even at the precision limit.
+    """
     flat = FlatIndex(ds.dim, ds.metric)
     flat.add(ds.base)
     res = flat.batch_search(ds.queries, k)
     ids = res.ids.astype(np.int64)
-    dists = row_distances(ds.base, ds.queries, ids, ds.metric)
+    dists = row_distances(ds.base, ds.queries, ids, ds.metric, normalize_cosine_inputs=True)
     nq = ds.queries.shape[0]
     sample = np.random.default_rng(0).choice(nq, size=min(verify_queries, nq), replace=False)
-    ref_ids, ref_d = exhaustive_search(ds.base, ds.queries[sample], k, ds.metric)
-    if not (np.array_equal(ref_ids, ids[sample]) and np.array_equal(ref_d, dists[sample])):
+    stored_queries = flat._prepare(ds.queries[sample], "queries")
+    ref_ids, ref_d = exhaustive_search(flat.store.vectors, stored_queries, k, ds.metric)
+    same_ids = np.array_equal(flat.store.ids[ref_ids], ids[sample])
+    if not (same_ids and np.array_equal(ref_d.astype(np.float32), res.distances[sample])):
         raise RuntimeError(f"{ds.name}: FlatIndex disagrees with the float64 reference")
     return ids, dists
 
@@ -63,7 +77,8 @@ def compute_ground_truth(
 def get_ground_truth(ds: Dataset, k: int = 100, cache_dir: str | Path = "data/gt") -> GroundTruth:
     if ds.gt_ids is not None and ds.gt_ids.shape[1] >= k:
         ids = ds.gt_ids[:, :k].astype(np.int64)
-        return GroundTruth(ids, row_distances(ds.base, ds.queries, ids, ds.metric), "official")
+        dists = row_distances(ds.base, ds.queries, ids, ds.metric, normalize_cosine_inputs=True)
+        return GroundTruth(ids, dists, "official")
     path = Path(cache_dir) / f"{ds.name}-{ds.metric.value}-k{k}.npz"
     fp = fingerprint(ds)
     if path.exists():

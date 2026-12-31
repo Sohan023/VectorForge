@@ -1,7 +1,7 @@
 # Module 1 baseline on SIFT1M (~160 MB download). 1,000 of the 10,000 queries keep runs short;
 # the official ground truth rows for those queries remain valid on the full 1M base set.
-name: baseline_sift1m
-output: results/baseline_sift1m
+name: flat_sift1m
+output: results/flat_sift1m
 data_dir: data
 threads: [1, 12]
 repeats: 3

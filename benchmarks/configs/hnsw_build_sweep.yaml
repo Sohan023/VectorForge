@@ -1,0 +1,25 @@
+# Module 3: HNSW build parameters on SIFT 100K (development queries). Not a full grid: M varies
+# at ef_construction = 200, and ef_construction varies at M = 16 (the M = 16 / 200 graph is
+# shared), so each facet of the plot holds three configurations.
+name: hnsw_build_sweep
+output: results/hnsw_build_sweep
+data_dir: data
+threads: 1
+repeats: 3
+warmup_queries: 50
+latency_queries: 200
+k: [1, 10]
+datasets:
+  - name: sift
+    n_base: 100000
+    n_queries: 1000
+indexes:
+  - type: flat
+  - type: hnsw
+    build:
+      - {M: 8, ef_construction: 200}
+      - {M: 16, ef_construction: 200}
+      - {M: 32, ef_construction: 200}
+      - {M: 16, ef_construction: 64}
+      - {M: 16, ef_construction: 400}
+    search: {ef_search: [16, 32, 64, 128, 256, 512]}

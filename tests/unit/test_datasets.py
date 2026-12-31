@@ -69,3 +69,47 @@ def test_subset_rows_keep_file_ids(tmp_path, rng, monkeypatch):
     assert sub.gt_ids is None and not sub.info["official_gt"]  # official GT invalid for subsets
     np.testing.assert_array_equal(sub.base, base[:25])
     assert sub.name != full.name  # separate ground-truth cache keys
+
+
+def test_synthetic_test_queries_are_fresh_samples_of_the_same_blobs():
+    kw = dict(n_base=2000, n_queries=50, dim=8, seed=0)
+    dev = load_dataset("synthetic-clustered", **kw)
+    test = load_dataset("synthetic-clustered", query_split="test", **kw)
+    np.testing.assert_array_equal(dev.base, test.base)  # same index, different queries
+    assert dev.name != test.name and test.name.endswith("-test")
+    seen = {r.tobytes() for r in np.vstack([dev.base, dev.queries])}
+    assert not any(r.tobytes() in seen for r in test.queries)
+    # Same distribution: every test query is close to some base point's blob.
+    nearest = ((test.queries[:, None, :] - dev.base[None]) ** 2).sum(-1).min(1)
+    far = ((test.queries[:, None, :] + 100 - dev.base[None]) ** 2).sum(-1).min(1)
+    assert nearest.max() < far.min()
+    uni = load_dataset("synthetic-uniform", query_split="test", **kw)
+    assert not np.array_equal(uni.queries, load_dataset("synthetic-uniform", **kw).queries)
+
+
+def test_texmex_query_splits_are_disjoint(tmp_path, rng):
+    from vectorforge import datasets as dsm
+
+    root = tmp_path / "sift"
+    root.mkdir()
+    base = rng.normal(size=(30, 4)).astype(np.float32)
+    queries = np.arange(10000 * 4, dtype=np.float32).reshape(10000, 4)
+    gt = np.tile(np.arange(10000, dtype=np.int32)[:, None], (1, 100))
+    write_fvecs(root / "sift_base.fvecs", base)
+    write_fvecs(root / "sift_query.fvecs", queries)
+    write_ivecs(root / "sift_groundtruth.ivecs", gt)
+    dev = dsm.load_dataset("sift", data_dir=tmp_path, n_queries=20)
+    test = dsm.load_dataset("sift", data_dir=tmp_path, n_queries=20, query_split="test")
+    np.testing.assert_array_equal(dev.queries, queries[:20])
+    np.testing.assert_array_equal(test.queries, queries[5000:5020])
+    np.testing.assert_array_equal(test.gt_ids[:, 0], np.arange(5000, 5020))  # GT rows follow
+    assert test.name == dev.name + "-test"
+    with pytest.raises(ValueError):
+        dsm.load_dataset("sift", data_dir=tmp_path, n_queries=5001)  # would reach test pool
+    with pytest.raises(ValueError):
+        dsm.load_dataset("sift", data_dir=tmp_path, query_split="final")
+
+
+def test_siftsmall_has_no_test_split(tmp_path):
+    with pytest.raises(ValueError, match="development"):
+        load_dataset("siftsmall", data_dir=tmp_path, query_split="test")

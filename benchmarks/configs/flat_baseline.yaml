@@ -2,8 +2,8 @@
 # SIFT10K uses the official ground truth (full base set). SIFT1M subsets get recomputed
 # ground truth (see docs/PLAN.md §3). threads: 1 is the fair default; [1, 12] adds a multithreaded
 # BLAS comparison.
-name: baseline
-output: results/baseline
+name: flat_baseline
+output: results/flat_baseline
 data_dir: data
 threads: [1, 12]
 repeats: 3

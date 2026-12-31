@@ -1,0 +1,41 @@
+# Module 2, experiments A, B, D and E: Flat vs IVF, nprobe sensitivity, data distribution, cosine.
+# One thread for every index (fair comparison). k = 10 is the search depth; recall@1 and @10 are
+# both read from it. Each IVF index is built once per nlist; the nprobe sweep reuses it.
+# nlist = 256 ~ sqrt(N) and 1024 ~ 4 sqrt(N) for N = 100K (the usual IVF rule of thumb).
+name: ivf_nprobe_sweep
+output: results/ivf_nprobe_sweep
+data_dir: data
+threads: 1
+repeats: 3
+warmup_queries: 50
+latency_queries: 200
+k: [1, 10]
+datasets:
+  - name: siftsmall                     # 10K x 128, official ground truth
+  - name: sift                          # SIFT1M, first 100K base vectors, first 1K queries
+    n_base: 100000
+    n_queries: 1000
+  - name: synthetic-clustered           # 64 Gaussian blobs, 128-d
+    n_base: 100000
+    n_queries: 1000
+    dim: 128
+    seed: 0
+  - name: synthetic-uniform             # no structure: the hard case for IVF
+    n_base: 100000
+    n_queries: 1000
+    dim: 128
+    seed: 0
+  - name: synthetic-clustered           # experiment E: cosine (spherical K-Means)
+    n_base: 100000
+    n_queries: 1000
+    dim: 128
+    seed: 0
+    metric: cosine
+indexes:
+  - type: flat
+  - type: ivf
+    build: {nlist: 256}
+    search: {nprobe: [1, 2, 4, 8, 16, 32, 64, 128, 256]}
+  - type: ivf
+    build: {nlist: 1024}
+    search: {nprobe: [1, 2, 4, 8, 16, 32, 64, 128, 256, 1024]}

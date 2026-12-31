@@ -37,3 +37,9 @@ def test_tie_aware_recall():
 def test_tie_aware_recall_tolerance_scales_with_the_data():
     far = tie_aware_recall_at_k(np.array([[5]]), np.array([[1e-7]]), np.array([[1e-9]]), 1)
     assert far == 0.0  # 100x too far is a miss, however small the numbers are
+
+
+def test_tie_aware_recall_distinguishes_near_zero_distances():
+    truth = np.array([[1e-15]])
+    found = np.array([[2e-15]])
+    assert tie_aware_recall_at_k(np.array([[3]]), found, truth, 1) == 0.0

@@ -1,0 +1,43 @@
+# Module 3: certified Flat vs IVF vs HNSW on five datasets (development queries).
+# Same subprocess-isolated harness, thread count, queries and ground truth for all three indexes.
+# IVF nlist = 1024 and nprobe 8-128 cover the best Module 2 settings for 100K vectors. HNSW uses
+# M = 16, ef_construction = 200 (the usual defaults); one graph per dataset, ef_search swept on it.
+# All queries are the "dev" split: parameters chosen from these results are tuning results; the
+# held-out "test" split is reserved for the final evaluation (Module 4).
+name: hnsw_comparison
+output: results/hnsw_comparison
+data_dir: data
+threads: 1
+repeats: 3
+warmup_queries: 50
+latency_queries: 200
+k: [1, 10]
+datasets:
+  - name: siftsmall                     # 10K x 128, official ground truth
+  - name: sift                          # first 100K SIFT1M base vectors, 1K dev queries
+    n_base: 100000
+    n_queries: 1000
+  - name: synthetic-clustered           # 64 Gaussian blobs, 128-d
+    n_base: 100000
+    n_queries: 1000
+    dim: 128
+    seed: 0
+  - name: synthetic-uniform             # no structure: the hard case
+    n_base: 100000
+    n_queries: 1000
+    dim: 128
+    seed: 0
+  - name: synthetic-clustered           # cosine
+    n_base: 100000
+    n_queries: 1000
+    dim: 128
+    seed: 0
+    metric: cosine
+indexes:
+  - type: flat
+  - type: ivf
+    build: {nlist: 1024}
+    search: {nprobe: [8, 16, 32, 64, 128]}
+  - type: hnsw
+    build: {M: 16, ef_construction: 200}
+    search: {ef_search: [16, 32, 64, 128, 256, 512]}

@@ -15,3 +15,9 @@ datasets:
     seed: 0
 indexes:
   - type: flat
+  - type: ivf
+    build: {nlist: 16}
+    search: {nprobe: [2, 16]}
+  - type: hnsw
+    build: {M: 8, ef_construction: 32}
+    search: {ef_search: [8, 64]}

@@ -7,9 +7,15 @@ that can go straight into BLAS or Numba.
 Rows are internal positions (0..size-1). Ids are the caller's int64 labels. Indexes work with
 rows internally and translate to ids only when returning results.
 
-While every id equals its row (the default, auto-assigned ids), no id -> row map is kept at all.
-A dict is built only once a caller supplies ids that differ from the rows; it costs roughly
-100 bytes per vector, which ``nbytes()`` includes.
+The id -> row map has three forms, chosen automatically. ``nbytes()`` counts each of them:
+
+* **identity** (default, auto-assigned ids): every id equals its row, so no map is stored;
+* **dense array**: the ids are exactly 0..size-1 but rows were reordered (see :meth:`reorder`),
+  so an int64 array maps id -> row (8 bytes per vector);
+* **dict**: the caller supplied other ids; about 100 bytes per vector.
+
+:meth:`reorder` lets an index lay rows out in the order it scans them (IVF groups each inverted
+list contiguously). External ids never change; only rows move.
 """
 
 from __future__ import annotations
@@ -34,7 +40,8 @@ class VectorStore:
         self._sq_norms = np.empty(cap, dtype=np.float32)
         self._ids = np.empty(cap, dtype=np.int64)
         self._size = 0
-        self._id_to_row: dict[int, int] | None = None  # None while every id equals its row
+        self._id_to_row: dict[int, int] | None = None  # set only for caller-supplied sparse ids
+        self._row_of_id: np.ndarray | None = None  # dense ids 0..size-1 after a reorder
         self._next_auto_id = 0
 
     def __len__(self) -> int:
@@ -65,10 +72,14 @@ class VectorStore:
         self._data[start:end] = x
         self._sq_norms[start:end] = squared_norms(x)  # as_matrix guarantees these are finite
         self._ids[start:end] = new_ids
-        if self._id_to_row is None and not np.array_equal(new_ids, np.arange(start, end)):
+        dense_ids = np.array_equal(new_ids, np.arange(start, end))
+        if self._id_to_row is None and not dense_ids:
             self._id_to_row = {i: row for row, i in enumerate(self._ids[:start].tolist())}
+            self._row_of_id = None
         if self._id_to_row is not None:
             self._id_to_row.update(zip(new_ids.tolist(), range(start, end), strict=True))
+        elif self._row_of_id is not None:
+            self._row_of_id = np.concatenate([self._row_of_id, np.arange(start, end)])
         self._size = end
         self._next_auto_id = max(self._next_auto_id, int(new_ids.max()) + 1)
         return new_ids
@@ -80,7 +91,7 @@ class VectorStore:
             unknown = arr[(arr < 0) | (arr >= self._size)]
             if unknown.size:
                 raise KeyError(int(unknown[0]))
-            return arr
+            return arr.copy() if self._row_of_id is None else self._row_of_id[arr]
         return np.array([self._id_to_row[int(i)] for i in arr], dtype=np.int64)
 
     def get(self, ids: np.ndarray) -> np.ndarray:
@@ -102,7 +113,31 @@ class VectorStore:
         total = n * (self.dim * 4 + 4 + 8)
         if self._id_to_row is not None:
             total += sys.getsizeof(self._id_to_row) + 2 * 32 * len(self._id_to_row)
+        if self._row_of_id is not None:
+            total += self._row_of_id.nbytes
         return total
+
+    def reorder(self, order: np.ndarray) -> None:
+        """Move rows so that new row ``i`` holds what was row ``order[i]``. Ids are unchanged.
+
+        ``order`` must be a permutation of ``0..size-1``. Takes O(size * dim) time and briefly
+        needs one extra copy of the vectors.
+        """
+        order = np.asarray(order, dtype=np.int64)
+        n = self._size
+        if order.shape != (n,) or not np.array_equal(np.sort(order), np.arange(n)):
+            raise ValueError("order must be a permutation of the current rows")
+        self._data[:n] = self._data[order]
+        self._sq_norms[:n] = self._sq_norms[order]
+        self._ids[:n] = self._ids[order]
+        ids = self._ids[:n]
+        if self._id_to_row is not None:
+            self._id_to_row = dict(zip(ids.tolist(), range(n), strict=True))
+        elif np.array_equal(ids, np.arange(n)):
+            self._row_of_id = None  # back to the identity layout
+        else:
+            self._row_of_id = np.empty(n, dtype=np.int64)
+            self._row_of_id[ids] = np.arange(n)
 
     def allocated_bytes(self) -> int:
         """Bytes allocated including spare capacity."""

@@ -1,8 +1,8 @@
 """Benchmark runner.
 
-    python -m benchmarks.run benchmarks/configs/baseline.yaml
-    python -m benchmarks.run benchmarks/configs/baseline.yaml --quick       # smoke run
-    python -m benchmarks.run benchmarks/configs/baseline.yaml --in-process  # no subprocesses
+    python -m benchmarks.run benchmarks/configs/flat_baseline.yaml
+    python -m benchmarks.run benchmarks/configs/flat_baseline.yaml --quick       # smoke run
+    python -m benchmarks.run benchmarks/configs/flat_baseline.yaml --in-process  # no subprocesses
 
 By default every job runs in a fresh subprocess with BLAS/Numba thread counts pinned through
 environment variables. That keeps peak-memory numbers per job clean and makes thread pinning

@@ -37,7 +37,7 @@ The reasoning behind each choice is in [DESIGN_NOTES.md](../../DESIGN_NOTES.md).
 - All 9 top-10 mismatches against the official SIFT1M ground truth (1,000 queries) were ties at the same distance. This was measured with the earlier code.
 
 ## Baseline
-Source: `results/baseline/20261231-000935-cc1ecc/`.
+Source: `results/flat_baseline/20261231-000935-cc1ecc/`.
 - Hardware: Ryzen 5 5600H, **on battery, "Balanced" power plan**.
 - Recall is 1.000 at k = 1, 10 and 100 (ID-based and tie-aware).
 - Latency is for single queries.
@@ -57,6 +57,6 @@ Source: `results/baseline/20261231-000935-cc1ecc/`.
 - **Large norms with small gaps trigger the direct fallback.** The fallback is 6–15× slower per affected query (measured: direct float64 vs certified), but still exact. Centring the data avoids it.
 - **Timings vary 2–3× between sessions** on this laptop. Compare numbers within one run only, and run final benchmarks plugged in.
 - **`max_chunk_bytes` limits search working memory, not total process memory.**
-- **SIFT1M has no current baseline.** Rerun `benchmarks/configs/baseline_sift1m.yaml` in Module 4.
+- **SIFT1M has no current baseline.** Rerun `benchmarks/configs/flat_sift1m.yaml` in Module 4.
 - **What `ndis` counts:** N screened distances per query, plus every float64 re-rank. That is usually N + k + max(16, k//4).
 - **Empty fields:** `disk_bytes` and `jit_s` stay empty until persistence and Numba are added (Module 5).

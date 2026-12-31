@@ -99,3 +99,33 @@ def test_empty_store():
 def test_rejects_vectors_that_could_overflow():
     with pytest.raises(ValueError, match="too large"):
         VectorStore(2).add(np.array([[3e19, 0]]))
+
+
+def test_reorder_moves_rows_but_keeps_ids(rng):
+    x = rng.normal(size=(6, 3)).astype(np.float32)
+    s = VectorStore(3)
+    s.add(x)
+    s.reorder(np.array([5, 4, 3, 2, 1, 0]))
+    np.testing.assert_array_equal(s.vectors, x[::-1])
+    np.testing.assert_array_equal(s.ids, [5, 4, 3, 2, 1, 0])
+    np.testing.assert_array_equal(s.get(np.array([0, 5])), x[[0, 5]])
+    assert s._id_to_row is None and s._row_of_id is not None  # dense array map, no dict
+    assert s.nbytes() == 6 * (3 * 4 + 4 + 8) + 6 * 8
+    s.add(rng.normal(size=(2, 3)))  # auto ids stay dense
+    assert s.ids[-2:].tolist() == [6, 7] and s.rows_for(np.array([7])).tolist() == [7]
+    with pytest.raises(DuplicateIdError):
+        s.add(rng.normal(size=(1, 3)), ids=np.array([3]))
+    s.reorder(np.argsort(s.ids))  # back to ids == rows
+    assert s._row_of_id is None
+    with pytest.raises(ValueError, match="permutation"):
+        s.reorder(np.array([0, 0, 1, 2, 3, 4, 5, 6]))
+
+
+def test_reorder_with_custom_ids(rng):
+    s = VectorStore(2)
+    x = rng.normal(size=(4, 2)).astype(np.float32)
+    s.add(x, ids=np.array([40, 10, 30, 20]))
+    s.reorder(np.array([1, 3, 2, 0]))
+    np.testing.assert_array_equal(s.ids, [10, 20, 30, 40])
+    np.testing.assert_array_equal(s.get(np.array([40, 10])), x[[0, 1]])
+    assert s.rows_for(np.array([30])).tolist() == [2]

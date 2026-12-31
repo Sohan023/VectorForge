@@ -178,6 +178,7 @@ def test_distance_count_semantics(rng):
     base = rng.normal(size=(500, 32)).astype(np.float32)
     res = build(base).batch_search(rng.normal(size=(20, 32)).astype(np.float32), 10)
     assert res.ndis == 20 * (500 + 10 + 16)  # screening + re-rank of the 26-vector pool
+    assert res.counters == {"screen": 20 * 500, "rerank": 20 * 26, "fallback": 0}
 
 
 def test_working_memory_stays_within_budget(rng):

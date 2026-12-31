@@ -5,14 +5,14 @@ expansion, no cached float32 value and no candidate selection, so no neighbour c
 before its accurate distance is known. Results are ordered by (distance, row).
 
 "Exact" here means exact up to float64 rounding, for the float32 vectors it is given. It is much
-slower than ``FlatIndex(mode="fast")``; use it for ground truth and validation.
+slower than certified ``FlatIndex``; use it for ground truth validation.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-from .distance import exact_distances
+from .distance import exact_distances, normalize
 from .types import Metric, check_k
 
 
@@ -49,32 +49,38 @@ def exhaustive_search(
         if metric is Metric.COSINE:
             x /= _norms(x)
         rows = np.arange(start, start + x.shape[0])
-        diff = np.empty_like(x) if metric is Metric.L2 else None
+        diff = np.empty_like(x) if metric is not Metric.IP else None
         for i in range(nq):
             if diff is not None:
                 np.subtract(x, q64[i], out=diff)
                 d = np.einsum("ij,ij->i", diff, diff)
+                if metric is Metric.COSINE:
+                    d *= 0.5
             else:
                 d = -np.einsum("ij,j->i", x, q64[i])
-                if metric is Metric.COSINE:
-                    d += 1.0
             best_d[i], best_rows[i] = _merge(best_d[i], best_rows[i], d, rows, k)
     return np.stack(best_rows), np.stack(best_d)
 
 
 def row_distances(
-    base: np.ndarray, queries: np.ndarray, rows: np.ndarray, metric: Metric, chunk: int = 64
+    base: np.ndarray, queries: np.ndarray, rows: np.ndarray, metric: Metric, chunk: int = 64,
+    *, normalize_cosine_inputs: bool = False,
 ) -> np.ndarray:
     """Float64 distances from each query to its own list of base rows. Row -1 gives inf.
 
     Works on ``chunk`` queries at a time so scoring results does not need much memory.
+    For benchmark cosine comparisons, normalize raw inputs to float32 as the indexes do.
     """
+    if normalize_cosine_inputs and metric is Metric.COSINE:
+        queries = normalize(queries.astype(np.float32, copy=False))
     out = np.empty(rows.shape, dtype=np.float64)
     for s in range(0, rows.shape[0], chunk):
         r = rows[s : s + chunk]
-        out[s : s + chunk] = exact_distances(
-            queries[s : s + chunk], base[np.maximum(r, 0)], metric
-        )
+        candidates = base[np.maximum(r, 0)]
+        if normalize_cosine_inputs and metric is Metric.COSINE:
+            flat = candidates.reshape(-1, base.shape[1]).astype(np.float32, copy=False)
+            candidates = normalize(flat).reshape(candidates.shape)
+        out[s : s + chunk] = exact_distances(queries[s : s + chunk], candidates, metric)
     out[rows < 0] = np.inf
     return out
 

@@ -1,0 +1,22 @@
+# Module 3: Recall@100 on SIFT 100K (development queries). Searching k = 100 makes
+# ef = max(ef_search, 100), so the ef_search values start at 100.
+name: hnsw_recall100
+output: results/hnsw_recall100
+data_dir: data
+threads: 1
+repeats: 3
+warmup_queries: 50
+latency_queries: 200
+k: [1, 10, 100]
+datasets:
+  - name: sift
+    n_base: 100000
+    n_queries: 1000
+indexes:
+  - type: flat
+  - type: ivf
+    build: {nlist: 1024}
+    search: {nprobe: [32, 64, 128, 256]}
+  - type: hnsw
+    build: {M: 16, ef_construction: 200}
+    search: {ef_search: [100, 200, 400, 800]}

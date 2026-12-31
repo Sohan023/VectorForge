@@ -12,7 +12,7 @@ Using one convention means every index can share the same top-k logic.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 import numpy as np
@@ -62,11 +62,17 @@ class SearchResult:
     distances: float32 array (n_queries, k), sorted ascending per row. ``inf`` marks padding.
     ndis:      total number of query-to-vector distance computations performed
                (a hardware-independent cost measure).
+    counters:  ``ndis`` split by stage, e.g. ``{"centroid": ..., "screen": ..., "rerank": ...,
+               "fallback": ...}``. The values always sum to ``ndis``.
+    stats:     other totals over the batch that are not distance computations, e.g.
+               ``{"hops": ...}`` (HNSW nodes expanded).
     """
 
     ids: np.ndarray
     distances: np.ndarray
     ndis: int
+    counters: dict[str, int] = field(default_factory=dict)
+    stats: dict[str, int] = field(default_factory=dict)
 
 
 def as_matrix(x: np.ndarray, dim: int | None = None, name: str = "vectors") -> np.ndarray:

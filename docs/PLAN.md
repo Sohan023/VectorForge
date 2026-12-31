@@ -5,13 +5,13 @@
 **ACM requirement:** an exact nearest-neighbour baseline, at least one ANN algorithm, and experimental results on performance, scalability and limitations.
 **Rule:** no FAISS, hnswlib, Annoy, ScaNN, or scikit-learn KMeans/NearestNeighbors for search. General-purpose libraries are fine for infrastructure, tests, plots and embeddings.
 
-## Status (31 Dec)
+## Status (31 Dec, updated after Module 3)
 | # | Module | Dates | Status |
 |---|---|---|---|
 | 1 | Vector Storage and Exact Search | 22–31 Dec | **Complete** |
-| 2 | Inverted File Index (IVF) | 1–3 Jan | Next |
-| 3 | Hierarchical Navigable Small World (HNSW) | 4–8 Jan | |
-| 4 | Benchmarking and Experimental Analysis | 9–11 Jan | |
+| 2 | Inverted File Index (IVF) | 31 Dec | **Complete** (ahead of schedule) |
+| 3 | Hierarchical Navigable Small World (HNSW) | 31 Dec | **Complete** (ahead of schedule) |
+| 4 | Benchmarking and Experimental Analysis | 9–11 Jan | Next |
 | 5 | Engine Architecture and Reliability | 12–13 Jan | |
 | 6 | API and Real-World Application | 14–16 Jan | |
 | 7 | Product Quantization (optional) | only if ahead | |
@@ -29,18 +29,19 @@
 - `FlatIndex`: certified exact search. Float32 BLAS screening with a proven rounding-error bound, then a float64 re-rank. The result equals exhaustive float64 search; there is a direct float64 fallback.
 - `vectorforge/reference.py`: an independent direct float64 search, used as the test oracle and to cross-check ground truth.
 - Dataset loaders, ground-truth cache and the benchmark harness that later modules reuse.
-- Details: [modules/01-foundation.md](modules/01-foundation.md).
+- Details: [modules/01-vector-storage-and-exact-search.md](modules/01-vector-storage-and-exact-search.md).
 
-### Module 2 — IVF (1–3 Jan)
-- K-Means++ from scratch: seeded, fixed training sample, empty-cluster repair, tolerance that allows equal inertia near convergence.
-- IVF-Flat: inverted lists stored as CSR arrays; `nprobe` search; the same `Index` interface.
+### Module 2 — IVF (complete)
+- K-Means++ from scratch: seeded, fixed training sample, empty-cluster repair, tolerance that allows equal inertia near convergence; spherical variant for cosine.
+- IVF-Flat: each inverted list is a contiguous block of the store's rows (offsets only); `nprobe` search with Flat's certified exact re-rank; Numba screening kernel with a NumPy reference; the same `Index` interface.
+- Details: [modules/02-inverted-file-index.md](modules/02-inverted-file-index.md).
 - **Tests:** `nprobe = nlist` equals Flat; every vector sits in exactly one list; recall does not decrease as `nprobe` grows; the same seed gives the same centroids.
 - **Done when:** a recall–QPS curve against Flat on SIFT10K and SIFT 100K.
 
-### Module 3 — HNSW (4–8 Jan, last day is buffer)
-- Array-based layered graph; random levels; greedy descent through the upper layers; best-first search at layer 0 with visited marks; neighbour-selection heuristic; degree limits and pruning; incremental insertion.
-- **Tests:** graph invariants (degree limits, no self-loops or duplicate edges, valid ids, entry point on the top level, layer 0 reachable); `ef_search ≥ N` on small sets equals Flat; the same seed gives the same graph.
-- **Target:** Recall@10 ≥ 0.95 on SIFT10K. This is a target, not a gate. Completion depends on a valid graph and a measured recall–latency curve.
+### Module 3 — HNSW (complete)
+- Compact array graph (dense layer-0 block, shared pool for upper layers), seeded levels, greedy descent, best-first layer-0 search with epoch visited marks, diversity heuristic, degree limits and pruning, incremental insertion; Numba kernels with software prefetch; float64 re-rank of the final candidates; exact duplicates stored as aliases.
+- **Tests:** graph invariants (degree limits, no self-loops or duplicate edges, valid ids, layer membership, entry point on the top level), reachability, determinism, batching independence, equality with Flat only when every vector was examined, ties, duplicates, metrics, stress cases.
+- Details: [modules/03-hnsw.md](modules/03-hnsw.md).
 - **Note:** HNSW search often scales close to logarithmically in practice, but there is no worst-case logarithmic guarantee.
 
 ### Module 4 — Benchmarking and Experimental Analysis (9–11 Jan)
@@ -73,9 +74,10 @@
 | Dimension and distribution study | Synthetic clustered / uniform | generated | — |
 
 - Official ground truth is used **only** with the full official base set and original ids.
-- Any subset or other dataset gets ground truth from `FlatIndex` (equal to exhaustive float64 search). On every computation, 20 sampled queries are re-checked against the direct reference.
+- Any subset or other dataset gets ground truth from `FlatIndex` (equal to exhaustive float64 search on the stored vectors). Cosine ground truth and recall scoring both use the float32-normalised representation. On every computation, 20 sampled queries are re-checked against the direct reference.
 - The cache is keyed by a fingerprint of the method version, metric, base and queries.
 - Ties are common on SIFT (integer distances), so the harness reports ID-based `recall@k` and tie-aware `recall_tie@k`.
+- **Query splits:** `dev` (SIFT queries 0–4999; SIFT10K; synthetic held-out split) for tuning and Modules 2–3; `test` (SIFT queries 5000–9999; fresh synthetic samples) reserved for Module 4's final evaluation of configurations chosen on `dev`.
 
 ## 3. Benchmark methodology
 - Every index in a comparison uses the same base set, held-out queries, metric and seeds.
@@ -88,12 +90,12 @@
 ## 4. Repository layout
 ```
 vectorforge/   types, distance, storage, base (Index interface), flat, reference, datasets
-               + ivf.py, kmeans.py (M2), hnsw/ (M3), persistence.py (M5), pq.py (M7)
-benchmarks/    ground_truth, harness, run (CLI), configs/*.yaml (+ plots.py in M4)
+               + ivf.py, kmeans.py (M2), hnsw.py (M3), persistence.py (M5), pq.py (M7)
+benchmarks/    ground_truth, harness, run (CLI), configs/*.yaml, plots.py
 app/           build_corpus, api, ui (M6)
 tests/         unit/ and integration/
 docs/          PLAN.md, modules/NN-*.md, report/ (M4–M6)
-results/       <config>/<run_id>/{results.csv, hardware.json, config.yaml}
+results/       <experiment>/<run_id>/{results.csv, hardware.json, config.yaml, plots/, summary.md}
 data/          datasets, ground-truth cache, archive (git-ignored)
 ```
 
@@ -114,7 +116,7 @@ data/          datasets, ground-truth cache, archive (git-ignored)
 **Never cut:** Flat, IVF, HNSW, ground-truth correctness, the harness, the headline Pareto plot, the limitations section, tests, README, report, demo video.
 
 ## 7. Submission checklist
-- [ ] Flat, IVF (own K-Means++), HNSW implemented and tested
+- [x] Flat, IVF (own K-Means++), HNSW implemented and tested
 - [ ] Ground truth independently cross-checked; recall measured both ways
 - [ ] Headline Pareto, scaling, parameter and memory results from committed configs
 - [ ] Persistence for every index

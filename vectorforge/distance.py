@@ -103,7 +103,10 @@ def exact_distances(queries: np.ndarray, vectors: np.ndarray, metric: Metric) ->
     if metric is Metric.IP:
         return -np.einsum("mcd,mcd->mc", v, np.broadcast_to(q, v.shape))
     if metric is Metric.COSINE:
-        qn = q / np.linalg.norm(q, axis=2, keepdims=True)
-        vn = v / np.linalg.norm(v, axis=2, keepdims=True)
-        return 1.0 - np.einsum("mcd,mcd->mc", vn, np.broadcast_to(qn, vn.shape))
+        # For unit vectors, 1 - cos(q, v) = ||q - v||^2 / 2. Direct differences
+        # avoid cancellation close to zero and match the exhaustive reference.
+        q /= np.sqrt(np.einsum("mcd,mcd->mc", q, q))[..., None]
+        v /= np.sqrt(np.einsum("mcd,mcd->mc", v, v))[..., None]
+        v -= q
+        return 0.5 * np.einsum("mcd,mcd->mc", v, v)
     raise ValueError(f"unsupported metric {metric!r}")

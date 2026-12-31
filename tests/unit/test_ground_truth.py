@@ -47,3 +47,23 @@ def test_row_distances_marks_padding(rng):
         False,
         True,
     ]
+
+
+def test_cosine_ground_truth_cross_check_passes(rng):
+    # The sampled check compares FlatIndex with the reference on the stored (normalised)
+    # vectors; comparing against distances of the raw vectors failed on rounding alone.
+    x = (rng.normal(size=(520, 16)) * 50 + 3).astype(np.float32)
+    ds = Dataset(name="cos", base=x[:500], queries=x[500:], metric=Metric.COSINE)
+    ids, dists = gt_module.compute_ground_truth(ds, 10)
+    assert ids.shape == (20, 10) and np.all(np.diff(dists, axis=1) >= 0)
+
+
+
+def test_nearly_parallel_cosine_ground_truth(rng):
+    center = rng.normal(size=(1, 16))
+    x = (center + rng.normal(scale=1e-7, size=(520, 16))).astype(np.float32)
+    ds = Dataset("near-parallel", x[:500], x[500:], Metric.COSINE)
+    ids, dists = gt_module.compute_ground_truth(ds, 10)
+    assert ids.shape == (20, 10)
+    assert np.all(np.diff(dists, axis=1) >= 0)
+    assert np.all(dists >= 0)

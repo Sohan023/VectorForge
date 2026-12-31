@@ -1,0 +1,26 @@
+# Module 2, experiment C: nlist sensitivity on SIFT 100K (training time, imbalance, recall, speed),
+# measured at k = 100 so recall@100 is available too. nprobe values are fractions of nlist
+# (1/256 .. 1/4 of the lists) so the three builds can be compared at equal probed fractions.
+name: ivf_nlist
+output: results/ivf_nlist
+data_dir: data
+threads: 1
+repeats: 3
+warmup_queries: 50
+latency_queries: 200
+k: [1, 10, 100]
+datasets:
+  - name: sift
+    n_base: 100000
+    n_queries: 1000
+indexes:
+  - type: flat
+  - type: ivf
+    build: {nlist: 256}
+    search: {nprobe: [1, 2, 4, 8, 16, 32, 64]}
+  - type: ivf
+    build: {nlist: 1024}
+    search: {nprobe: [4, 8, 16, 32, 64, 128, 256]}
+  - type: ivf
+    build: {nlist: 4096}
+    search: {nprobe: [16, 32, 64, 128, 256, 512, 1024]}

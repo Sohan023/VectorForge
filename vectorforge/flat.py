@@ -4,12 +4,12 @@ Each query chunk is processed in two passes:
 
 1. **Screening (float32, BLAS).** Every distance is computed with one matrix multiply
    (``||q||^2 - 2<q,x> + ||x||^2`` for L2). Float32 rounding makes these values approximate, but
-   the error has a proven worst-case bound ``E`` (see :func:`_screening_error_bound`). Let ``t``
+   the error has a proven worst-case bound ``E`` (see :func:`screening_error_bound`). Let ``t``
    be the k-th smallest screened distance. The true k-th distance is at most ``t + E``, and any
    vector screened above ``t + 2E`` is truly above ``t + E``, so it is provably farther than
    the true k-th neighbour and can be discarded. All others, including every vector tied with
    the true k-th neighbour, are kept. Usually all of them fall inside a small fixed pool of the
-   best screened vectors, which one ``argpartition`` checks (see :func:`_survivors`).
+   best screened vectors, which one ``argpartition`` checks (see :func:`certified_survivors`).
 2. **Exact re-rank (float64).** The surviving candidates' distances are recomputed directly in
    float64 (no norm expansion) and sorted by (distance, row).
 
@@ -82,27 +82,27 @@ class FlatIndex(Index):
         base, row_ids = self.store.vectors, self.store.ids
         cap = max(kk, self.max_candidates or max(1024, 32 * kk))
         pool = min(n, kk + max(16, kk // 4))  # fixed candidate pool tried first
-        bound = _screening_error_bound(queries, self.store.sq_norms, self.metric)
+        bound = screening_error_bound(queries, self.store.sq_norms, self.metric)
 
         # Per query row: float32 distances + int64 argpartition output, plus re-rank pairs.
         row_bytes = n * (4 + 8) + pool * 16
         chunk = max(1, self.max_chunk_bytes // row_bytes)
         pair_block = max(1, self.max_chunk_bytes // (self.dim * 8 * 3))
-        ndis = nq * n
+        n_rerank = 0
         fallback: list[int] = []
 
         for start in range(0, nq, chunk):
             stop = min(start + chunk, nq)
             q = queries[start:stop]
             d32 = pairwise(q, base, self.metric, self.store.sq_norms)
-            r, c, over = _survivors(d32, kk, pool, cap, bound[start:stop])
+            r, c, over = certified_survivors(d32, kk, pool, cap, bound[start:stop])
             del d32
             fallback.extend((over + start).tolist())
             d64 = np.empty(r.size, dtype=np.float64)
             for s in range(0, r.size, pair_block):
                 e = min(s + pair_block, r.size)
                 d64[s:e] = exact_distances(q[r[s:e]], base[c[s:e], None, :], self.metric)[:, 0]
-            ndis += r.size
+            n_rerank += r.size
             order = np.lexsort((c, d64, r))  # by query, then distance, then lowest row
             r, c, d64 = r[order], c[order], d64[order]
             rank = np.arange(r.size) - np.searchsorted(r, r)  # position within each query
@@ -115,11 +115,11 @@ class FlatIndex(Index):
             ref_rows, ref_d = exhaustive_search(base, queries[rows], kk, self.metric)
             ids[rows, :kk] = row_ids[ref_rows]
             dists[rows, :kk] = ref_d
-            ndis += rows.size * n
-        return SearchResult(ids=ids, distances=dists, ndis=ndis)
+        counters = {"screen": nq * n, "rerank": n_rerank, "fallback": len(fallback) * n}
+        return SearchResult(ids, dists, ndis=sum(counters.values()), counters=counters)
 
 
-def _survivors(
+def certified_survivors(
     d32: np.ndarray, k: int, pool: int, cap: int, bound: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Candidate (query, column) pairs that may be in the exact top-k, plus overflowing queries.
@@ -157,7 +157,7 @@ def _survivors(
     return np.concatenate(r_parts), np.concatenate(c_parts), np.asarray(over, dtype=np.int64)
 
 
-def _screening_error_bound(
+def screening_error_bound(
     queries: np.ndarray, base_sq_norms: np.ndarray, metric: Metric
 ) -> np.ndarray:
     """Upper bound on |float32 screened distance - exact distance|, per query (float64).

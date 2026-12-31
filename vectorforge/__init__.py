@@ -6,6 +6,8 @@ from typing import Any
 
 from .base import Index
 from .flat import FlatIndex
+from .hnsw import HNSWIndex
+from .ivf import IVFIndex, NotTrainedError
 from .types import (
     DimensionMismatchError,
     DuplicateIdError,
@@ -17,7 +19,11 @@ from .types import (
 
 __version__ = "0.1.0"
 
-_REGISTRY: dict[str, type[Index]] = {FlatIndex.kind: FlatIndex}
+_REGISTRY: dict[str, type[Index]] = {
+    FlatIndex.kind: FlatIndex,
+    IVFIndex.kind: IVFIndex,
+    HNSWIndex.kind: HNSWIndex,
+}
 
 
 def register_index(cls: type[Index]) -> type[Index]:
@@ -40,8 +46,11 @@ __all__ = [
     "DuplicateIdError",
     "EmptyIndexError",
     "FlatIndex",
+    "HNSWIndex",
+    "IVFIndex",
     "Index",
     "Metric",
+    "NotTrainedError",
     "SearchResult",
     "VectorForgeError",
     "make_index",

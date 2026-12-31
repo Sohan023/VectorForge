@@ -72,7 +72,7 @@ def tie_aware_recall_at_k(
     np.put_along_axis(first, order[:, 1:], ordered[:, 1:] != ordered[:, :-1], axis=1)
     kth = truth_dists[:, k - 1 : k]
     # Both sides are float64, so the tolerance only absorbs last-digit differences.
-    threshold = kth + 1e-9 * np.abs(kth) + 1e-14
+    threshold = kth + 1e-9 * np.abs(kth)
     hits = first & (ids >= 0) & (found_dists[:, :k] <= threshold)
     return float(hits.sum() / (k * ids.shape[0]))
 
@@ -199,21 +199,38 @@ def _run_job(job: dict[str, Any], threads: int) -> list[dict[str, Any]]:
     rss_before = rss_bytes()
     peak_before_build = peak_rss_bytes()
     index = make_index(job["index"], ds.dim, ds.metric, **job.get("build", {}))
+    jit_s = None
+    if hasattr(index, "warm_up"):  # compile / load compiled kernels outside the build timing
+        t_jit = time.perf_counter()
+        index.warm_up()
+        jit_s = time.perf_counter() - t_jit
     t0 = time.perf_counter()
+    train_s = None
+    if getattr(index, "requires_training", False):  # IVF: K-Means on the base set
+        index.train(ds.base)  # type: ignore[attr-defined]
+        train_s = time.perf_counter() - t0
+    t1 = time.perf_counter()
     index.add(ds.base)
-    build_s = time.perf_counter() - t0
+    add_s = time.perf_counter() - t1
+    build_s = time.perf_counter() - t0  # train + add
     rss_after_build = rss_bytes()
     peak_after_build = peak_rss_bytes()
 
     raw_bytes = ds.base.shape[0] * ds.dim * 4
     index_bytes = index.memory_bytes()
+    stats = index.stats()
+    list_sizes = index.list_sizes().tolist() if hasattr(index, "list_sizes") else None
     rows = []
-    for sp in expand_grid(job.get("search")):
-        # Warm-up: untimed (also absorbs Numba JIT compilation in later modules). Uses queries
+    for n_setting, sp in enumerate(expand_grid(job.get("search"))):
+        # Warm-up: untimed (also absorbs any remaining Numba JIT compilation). Uses queries
         # from the end of the set, so the timed latency queries (from the start) are not
         # pre-warmed in cache. They may overlap only when warmup + latency_queries > nq.
+        first_query_s = None
         for i in range(min(warmup, nq)):
+            t = time.perf_counter()
             index.search(queries[nq - 1 - i], k, **sp)
+            if first_query_s is None:  # includes Numba JIT / cache loading on first use
+                first_query_s = time.perf_counter() - t
 
         lat: list[float] = []
         qps_runs: list[float] = []
@@ -232,7 +249,7 @@ def _run_job(job: dict[str, Any], threads: int) -> list[dict[str, Any]]:
         # Harness adds base vectors with automatic ids 0..n-1, so returned ids are base rows.
         valid = res.ids >= 0
         assert np.all(res.ids[valid] < ds.base.shape[0]), "returned id outside the base set"
-        found_d = row_distances(ds.base, queries, res.ids, ds.metric)
+        found_d = row_distances(ds.base, queries, res.ids, ds.metric, normalize_cosine_inputs=True)
 
         row: dict[str, Any] = {
             "dataset": ds.name,
@@ -263,8 +280,13 @@ def _run_job(job: dict[str, Any], threads: int) -> list[dict[str, Any]]:
                 "qps_min": float(np.min(qps_runs)),
                 "qps_max": float(np.max(qps_runs)),
                 "ndis_per_query": res.ndis / nq,
+                **{f"ndis_{name}_per_query": v / nq for name, v in res.counters.items()},
+                **{f"{name}_per_query": v / nq for name, v in res.stats.items()},
                 "build_s": build_s,
-                "jit_s": None,
+                "train_s": train_s,
+                "add_s": add_s,
+                "first_query_ms": None if first_query_s is None else first_query_s * 1e3,
+                "jit_s": jit_s,
                 "raw_bytes": raw_bytes,
                 "index_bytes": index_bytes,
                 "overhead_bytes": index_bytes - raw_bytes,
@@ -273,9 +295,13 @@ def _run_job(job: dict[str, Any], threads: int) -> list[dict[str, Any]]:
                 "peak_rss_before_build_bytes": peak_before_build,
                 "peak_rss_after_build_bytes": peak_after_build,
                 "peak_rss_after_search_bytes": peak_after_search,
-                "disk_bytes": None,  # persistence arrives in Module 3
+                "disk_bytes": None,  # persistence arrives in Module 5
                 "repeats": repeats,
                 "latency_queries": n_lat,
+                # index statistics (cluster sizes, K-Means) without the bulky per-list sizes
+                "index_stats": json.dumps(stats, sort_keys=True, default=float),
+                # full list sizes once per build, for the cluster-size plot
+                "list_sizes": json.dumps(list_sizes) if list_sizes and n_setting == 0 else None,
             }
         )
         rows.append(row)
